@@ -1,0 +1,94 @@
+// 動物彈幕 連線橋接（Godot 透過 JavaScriptBridge 呼叫 window.ABNet）
+// local：BroadcastChannel，同一個瀏覽器的分頁互連（測試用）
+// online：Firebase Realtime Database（狀態用 set 覆蓋，事件用 push）
+window.ABNet = (function () {
+  let q = [];
+  let me = null, room = null, mode = null, bc = null, fb = null, st = "idle";
+  let offset = 0; // 本機時鐘和伺服器的差（Firebase 提供），用來算訊息有多舊
+  const now = () => Date.now() + offset;
+  // 每則事件帶 ts（送出時間），收到時算 age（毫秒），讓遊戲丟掉太舊的放招訊息
+  const withAge = (v) => { if (v && typeof v === "object") v.age = Math.max(0, now() - (v.ts || now())); return v; };
+  const FB_VER = "13.4.0";
+
+  function start(m, r, id, cfgJson, host) {
+    leave();
+    mode = m; room = r; me = id; q = [];
+    if (m === "local") {
+      bc = new BroadcastChannel("abnet_" + r);
+      bc.onmessage = (e) => { q.push(e.data); };
+      st = "ok";
+    } else if (m === "online") {
+      st = "connecting";
+      let cfg = {};
+      try { cfg = JSON.parse(cfgJson || "{}"); } catch (e) {}
+      startFirebase(cfg, host).catch((e) => { st = "error:" + (e && e.message ? e.message : e); });
+    }
+  }
+
+  async function startFirebase(cfg, host) {
+    if (!cfg.apiKey || !cfg.databaseURL) { st = "error:還沒設定 Firebase"; return; }
+    const base = "https://www.gstatic.com/firebasejs/" + FB_VER + "/";
+    const appM = await import(base + "firebase-app.js");
+    const authM = await import(base + "firebase-auth.js");
+    const db = await import(base + "firebase-database.js");
+    const app = appM.getApps().find((a) => a.name === "abnet") || appM.initializeApp(cfg, "abnet");
+    try { await authM.signInAnonymously(authM.getAuth(app)); } catch (e) { console.warn("匿名登入失敗", e); }
+    const d = db.getDatabase(app);
+    db.onValue(db.ref(d, ".info/serverTimeOffset"), (s) => { offset = s.val() || 0; });
+    const path = "rooms/" + room;
+    if (host) { await db.remove(db.ref(d, path)); }
+    const sref = db.ref(d, path + "/s");
+    const eref = db.ref(d, path + "/e");
+    const mine = db.ref(d, path + "/s/" + me);
+    db.onDisconnect(mine).remove();
+    const unsub = [];
+    unsub.push(db.onChildAdded(sref, (s) => q.push({ k: "s", id: s.key, data: s.val() })));
+    unsub.push(db.onChildChanged(sref, (s) => q.push({ k: "s", id: s.key, data: s.val() })));
+    unsub.push(db.onChildRemoved(sref, (s) => q.push({ k: "s", id: s.key, data: null })));
+    unsub.push(db.onChildAdded(eref, (s) => {
+      const v = s.val();
+      if (v && v.from !== me) q.push({ k: "e", data: v });
+    }));
+    fb = { db, mine, eref, unsub };
+    st = "ok";
+  }
+
+  function setState(json) {
+    let v; try { v = JSON.parse(json); } catch (e) { return; }
+    if (bc) bc.postMessage({ k: "s", id: me, data: v });
+    else if (fb) fb.db.set(fb.mine, v);
+  }
+
+  function push(json) {
+    let v; try { v = JSON.parse(json); } catch (e) { return; }
+    v.ts = now();
+    if (bc) bc.postMessage({ k: "e", data: v });
+    else if (fb) fb.db.push(fb.eref, v);
+  }
+
+  function poll() {
+    if (!q.length) return "";
+    for (const m of q) if (m && m.k === "e") withAge(m.data); // 遊戲讀取時才算訊息多舊
+    const s = JSON.stringify(q);
+    q = [];
+    return s;
+  }
+
+  function leave() {
+    if (bc) { try { bc.postMessage({ k: "s", id: me, data: null }); } catch (e) {} bc.close(); bc = null; }
+    if (fb) {
+      try { fb.unsub.forEach((u) => u()); } catch (e) {}
+      try { fb.db.remove(fb.mine); } catch (e) {}
+      fb = null;
+    }
+    st = "idle";
+  }
+
+  function status() { return st; }
+
+  window.addEventListener("pagehide", () => {
+    if (bc) { try { bc.postMessage({ k: "s", id: me, data: null }); } catch (e) {} }
+  });
+
+  return { start, setState, push, poll, leave, status };
+})();
