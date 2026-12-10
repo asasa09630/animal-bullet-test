@@ -1,3 +1,31 @@
+// 檢查更新：讀 version.json（不用快取），版本和遊戲內建的不同就由遊戲顯示「有新版本」
+// 按更新時記下新版本號，重新載入後 index.pck / index.wasm 會帶 ?v= 避開舊快取
+(function () {
+  const bust = sessionStorage.getItem("abBust");
+  if (bust) {
+    const of = window.fetch.bind(window);
+    window.fetch = function (u, o) {
+      if (typeof u === "string" && /index\.(pck|wasm)$/.test(u)) u += "?v=" + bust;
+      return of(u, o);
+    };
+  }
+  window.ABVer = {
+    latest: "",
+    check() {
+      fetch("version.json?t=" + Date.now(), { cache: "no-store" })
+        .then((r) => r.json()).then((j) => { if (j && j.v) window.ABVer.latest = String(j.v); }).catch(() => {});
+    },
+    update() {
+      const v = window.ABVer.latest || String(Date.now());
+      sessionStorage.setItem("abBust", v);
+      location.replace(location.pathname + "?v=" + v);
+    },
+  };
+  window.ABVer.check();
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") window.ABVer.check(); });
+  setInterval(() => window.ABVer.check(), 5 * 60 * 1000);
+})();
+
 // 動物彈幕 連線橋接（Godot 透過 JavaScriptBridge 呼叫 window.ABNet）
 // local：BroadcastChannel，同一個瀏覽器的分頁互連（測試用）
 // online：Firebase Realtime Database（狀態用 set 覆蓋，事件用 push）
