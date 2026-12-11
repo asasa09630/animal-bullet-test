@@ -120,3 +120,22 @@ window.ABNet = (function () {
 
   return { start, setState, push, poll, leave, status };
 })();
+
+// iPhone 轉橫向時，Safari 有時先送出 resize、畫面還沒轉完，遊戲就用錯的大小（上面變黑一條）。
+// 做法：頁面固定不能捲動；轉向或可視範圍改變後，分幾次重新通知遊戲調整大小。
+(function () {
+  const st = document.createElement("style");
+  st.textContent = "html,body{position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;overflow:hidden}";
+  document.head.appendChild(st);
+  function fix() {
+    window.scrollTo(0, 0);
+    window.dispatchEvent(new Event("resize"));
+  }
+  function later() {
+    [60, 250, 600, 1200].forEach(function (t) { setTimeout(fix, t); });
+  }
+  window.addEventListener("orientationchange", later);
+  if (window.screen && screen.orientation) screen.orientation.addEventListener("change", later);
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", later);
+  window.addEventListener("pageshow", later);
+})();
