@@ -182,6 +182,18 @@ window.ABCloud = (function () {
       out.push({ k: "profiles", tag, ok: true, data, now: Date.now() });
     }).catch((e) => out.push({ k: "profiles", tag, ok: false, err: String(e && e.message || e) }));
   }
+  // 通用：讀／寫／刪一個路徑。結果 {k:"db", tag, ok, v, now, err}
+  // 寫入的 JSON 裡 {".sv":"timestamp"} 會變成伺服器時間
+  function dbDo(cfgJson, op, path, valJson, tag) {
+    fb(cfgJson).then(async (f) => {
+      const r = f.db.ref(f.d, path);
+      let v = null;
+      if (op === "get") v = (await f.db.get(r)).val();
+      else if (op === "set") await f.db.set(r, JSON.parse(valJson));
+      else if (op === "del") await f.db.remove(r);
+      out.push({ k: "db", tag, ok: true, v, now: Date.now() });
+    }).catch((e) => out.push({ k: "db", tag, ok: false, now: Date.now(), err: String(e && e.message || e) }));
+  }
   // 複製文字到剪貼簿；都不行就跳出輸入框讓玩家自己長按複製。回傳 true＝應該有複製到
   function copy(text) {
     try {
@@ -215,7 +227,7 @@ window.ABCloud = (function () {
     const r = window.prompt(msg, def);
     return r == null ? def : String(r);
   }
-  return { load, save, claim, profiles, copy, poll, ask };
+  return { load, save, claim, profiles, dbDo, copy, poll, ask };
 })();
 
 // iPhone 轉橫向時，Safari 有時先送出 resize、畫面還沒轉完，遊戲就用錯的大小（上面變黑一條）。
