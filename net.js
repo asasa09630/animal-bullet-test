@@ -121,6 +121,55 @@ window.ABNet = (function () {
   return { start, setState, push, poll, leave, status };
 })();
 
+// 雲端存檔：saves/{存檔碼} = {rev: 第幾版, at: 時間, d: 存檔 JSON 字串}
+// 遊戲呼叫 load／save 後，用 poll() 拿結果（JSON 字串，沒有就空字串）
+window.ABCloud = (function () {
+  const FB_VER = "13.4.0";
+  let fbp = null, out = [];
+  function fb(cfgJson) {
+    if (fbp) return fbp;
+    fbp = (async () => {
+      const cfg = JSON.parse(cfgJson || "{}");
+      if (!cfg.apiKey || !cfg.databaseURL) throw new Error("還沒設定 Firebase");
+      const base = "https://www.gstatic.com/firebasejs/" + FB_VER + "/";
+      const appM = await import(base + "firebase-app.js");
+      const authM = await import(base + "firebase-auth.js");
+      const db = await import(base + "firebase-database.js");
+      const app = appM.getApps().find((a) => a.name === "abnet") || appM.initializeApp(cfg, "abnet");
+      const auth = authM.getAuth(app);
+      if (!auth.currentUser) await authM.signInAnonymously(auth);
+      return { db, d: db.getDatabase(app) };
+    })();
+    fbp.catch(() => { fbp = null; });
+    return fbp;
+  }
+  // 讀：結果 {k:"load", tag, ok, rev, d}（雲端沒有這個存檔碼 → ok:true, rev:-1）
+  function load(cfgJson, code, tag) {
+    fb(cfgJson).then(async (f) => {
+      const snap = await f.db.get(f.db.ref(f.d, "saves/" + code));
+      const v = snap.val();
+      out.push({ k: "load", tag, ok: true, rev: v ? v.rev : -1, d: v ? v.d : "" });
+    }).catch((e) => out.push({ k: "load", tag, ok: false, err: String(e && e.message || e) }));
+  }
+  function save(cfgJson, code, rev, data) {
+    fb(cfgJson).then(async (f) => {
+      await f.db.set(f.db.ref(f.d, "saves/" + code), { rev: rev, at: Date.now(), d: data });
+      out.push({ k: "save", ok: true, rev });
+    }).catch((e) => out.push({ k: "save", ok: false, rev, err: String(e && e.message || e) }));
+  }
+  function poll() {
+    if (!out.length) return "";
+    const s = JSON.stringify(out);
+    out = [];
+    return s;
+  }
+  function ask(msg) {
+    const r = window.prompt(msg, "");
+    return r == null ? "" : String(r);
+  }
+  return { load, save, poll, ask };
+})();
+
 // iPhone 轉橫向時，Safari 有時先送出 resize、畫面還沒轉完，遊戲就用錯的大小（上面變黑一條）。
 // 做法：頁面固定不能捲動；轉向或可視範圍改變後，分幾次重新通知遊戲調整大小。
 (function () {
