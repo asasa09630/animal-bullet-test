@@ -182,17 +182,40 @@ window.ABCloud = (function () {
       out.push({ k: "profiles", tag, ok: true, data, now: Date.now() });
     }).catch((e) => out.push({ k: "profiles", tag, ok: false, err: String(e && e.message || e) }));
   }
+  // 複製文字到剪貼簿；都不行就跳出輸入框讓玩家自己長按複製。回傳 true＝應該有複製到
+  function copy(text) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:0;top:0;opacity:0;font-size:16px";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      const ok = document.execCommand("copy");
+      ta.remove();
+      if (ok) return true;
+    } catch (e) {}
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => window.prompt("長按下面的字複製", text));
+      return true;
+    }
+    window.prompt("長按下面的字複製", text);
+    return false;
+  }
   function poll() {
     if (!out.length) return "";
     const s = JSON.stringify(out);
     out = [];
     return s;
   }
-  function ask(msg) {
-    const r = window.prompt(msg, "");
-    return r == null ? "" : String(r);
+  // def：輸入框預設文字；按取消也回傳 def（＝不改）
+  function ask(msg, def) {
+    def = def == null ? "" : String(def);
+    const r = window.prompt(msg, def);
+    return r == null ? def : String(r);
   }
-  return { load, save, claim, profiles, poll, ask };
+  return { load, save, claim, profiles, copy, poll, ask };
 })();
 
 // iPhone 轉橫向時，Safari 有時先送出 resize、畫面還沒轉完，遊戲就用錯的大小（上面變黑一條）。
