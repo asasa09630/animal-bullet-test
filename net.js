@@ -157,6 +157,31 @@ window.ABCloud = (function () {
       out.push({ k: "save", ok: true, rev });
     }).catch((e) => out.push({ k: "save", ok: false, rev, err: String(e && e.message || e) }));
   }
+  // 好友碼：owners/{好友碼} = {s: 存檔碼, uid}（不能讀，用來證明是本人）；profiles/{好友碼} = 公開資料
+  // 先認領好友碼（第一次、或換手機後用同一組存檔碼），再寫公開資料。結果 {k:"claim", ok, fc}
+  function claim(cfgJson, fc, secret, profileJson) {
+    fb(cfgJson).then(async (f) => {
+      const { getAuth } = await import("https://www.gstatic.com/firebasejs/" + FB_VER + "/firebase-auth.js");
+      const uid = getAuth(f.d.app).currentUser.uid;
+      await f.db.set(f.db.ref(f.d, "owners/" + fc), { s: secret, uid: uid });
+      const p = JSON.parse(profileJson);
+      p.at = f.db.serverTimestamp();
+      await f.db.set(f.db.ref(f.d, "profiles/" + fc), p);
+      out.push({ k: "claim", ok: true, fc });
+    }).catch((e) => out.push({ k: "claim", ok: false, fc, err: String(e && e.message || e) }));
+  }
+  // 讀好幾個好友的公開資料。結果 {k:"profiles", tag, ok, data:{好友碼: 資料或 null}, now: 伺服器時間}
+  function profiles(cfgJson, fcsJson, tag) {
+    fb(cfgJson).then(async (f) => {
+      const fcs = JSON.parse(fcsJson);
+      const data = {};
+      await Promise.all(fcs.map(async (fc) => {
+        const snap = await f.db.get(f.db.ref(f.d, "profiles/" + fc));
+        data[fc] = snap.val();
+      }));
+      out.push({ k: "profiles", tag, ok: true, data, now: Date.now() });
+    }).catch((e) => out.push({ k: "profiles", tag, ok: false, err: String(e && e.message || e) }));
+  }
   function poll() {
     if (!out.length) return "";
     const s = JSON.stringify(out);
@@ -167,7 +192,7 @@ window.ABCloud = (function () {
     const r = window.prompt(msg, "");
     return r == null ? "" : String(r);
   }
-  return { load, save, poll, ask };
+  return { load, save, claim, profiles, poll, ask };
 })();
 
 // iPhone 轉橫向時，Safari 有時先送出 resize、畫面還沒轉完，遊戲就用錯的大小（上面變黑一條）。
